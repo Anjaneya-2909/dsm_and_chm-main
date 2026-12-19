@@ -1,0 +1,5 @@
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/dll_mergesort-targets.cmake")
+
+check_required_components(dll_mergesort)

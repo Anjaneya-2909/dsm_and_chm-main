@@ -1,0 +1,8 @@
+services:
+  dsm:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      # Drop a subfolder per codebase in ./codebases — picked up live, no rebuild.
+      - ./codebases:/codebases

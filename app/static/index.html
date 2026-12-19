@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSM Explorer</title>
+<style>
+  :root {
+    --bg: #ffffff; --panel: #ffffff; --line: #e2e5ea; --text: #1a1d24; --muted: #6b7280;
+    --depends: #2f6fed;   /* A depends on B  (lower-left) */
+    --usedby:  #15a06b;   /* A is used by B  (upper-right) */
+    --mutual:  #2b2f3a;   /* A <-> B */
+    --cycle:   #e5484d;   /* SCC / dependency cycle */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden;
+    font: 14px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text); }
+  #app { display: flex; flex-direction: column; height: 100vh; }
+  header { flex: 0 0 auto; display: flex; align-items: center; gap: 16px;
+    padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header strong { letter-spacing: .3px; }
+  label { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+  select { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    padding: 4px 6px; border-radius: 5px; font-size: 13px; }
+  #stats { color: var(--muted); font-size: 12px; }
+  .legend { margin-left: auto; display: flex; align-items: center; gap: 14px;
+    font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .sw { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+  .sw.box { background: transparent; border: 2px solid var(--cycle); }
+  .sw.grad { background: linear-gradient(90deg, rgba(47,111,237,.2), var(--depends)); width: 26px; }
+  #stage { flex: 1 1 auto; position: relative; min-height: 0; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #ov { pointer-events: none; }
+  #tip { position: absolute; pointer-events: none; display: none; z-index: 7;
+    background: #fff; color: var(--text); border: 1px solid var(--line); padding: 8px 10px;
+    border-radius: 6px; font-size: 12px; max-width: 360px; white-space: normal; line-height: 1.45;
+    box-shadow: 0 6px 22px rgba(0,0,0,.14); }
+  /* shared by tooltips and the formula reference panel */
+  .t-desc { margin-bottom: 2px; }
+  .t-formula { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #f2f4f7; border: 1px solid var(--line); border-radius: 4px; padding: 5px 7px;
+    margin: 5px 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-word; }
+  .t-where { color: var(--muted); font-size: 11.5px; }
+  .t-where div { margin: 1px 0 1px 8px; }
+  .t-lbl { display: block; text-transform: uppercase; letter-spacing: .04em;
+    font-size: 9.5px; color: var(--muted); margin-bottom: 1px; }
+  .t-note { color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  .formulas { margin-bottom: 16px; border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 12px; background: #fbfcfe; }
+  .formulas summary { cursor: pointer; font-weight: 600; font-size: 12px; }
+  .fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+    gap: 10px; margin-top: 10px; }
+  .formulas:not([open]) .fgrid { display: none; }   /* keep the panel truly folded when closed */
+  .fcard { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: #fff; }
+  .fname { font-size: 11px; font-weight: 600; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .03em; margin-bottom: 2px; }
+  #warnBtn { font: inherit; font-size: 12px; cursor: pointer; padding: 3px 9px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); }
+  #panel { position: absolute; top: 8px; right: 8px; width: 320px; z-index: 6;
+    max-height: calc(100% - 16px); overflow: auto; display: none; padding: 6px;
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.14); }
+  #panel.open { display: block; }
+  .warn { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px;
+    border-radius: 6px; font-size: 12px; cursor: pointer; }
+  .warn:hover { background: #f2f4f7; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex: 0 0 auto; }
+  .sev-high { background: #e5484d; } .sev-medium { background: #f5a623; }
+  .sev-info { background: #2f6fed; } .sev-good { background: #15a06b; }
+  #tablewrap { position: absolute; inset: 0; overflow: auto; padding: 14px 16px; display: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+  .chip { background: #f2f4f7; border: 1px solid var(--line); border-radius: 20px;
+    padding: 4px 12px; font-size: 12px; color: var(--muted); cursor: help; }
+  .chip b { color: var(--text); font-size: 14px; margin-right: 3px; }
+  #tablewrap h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; }
+  #tablewrap table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  #tablewrap th, #tablewrap td { text-align: left; padding: 5px 9px;
+    border-bottom: 1px solid var(--line); white-space: nowrap; }
+  #tablewrap th { position: sticky; top: 0; background: #fff; cursor: pointer; user-select: none; }
+  #tablewrap td.c-ok { color: #15a06b; }
+  #tablewrap td.c-warn { color: #9a6700; background: #fdf6e3; }
+  #tablewrap td.c-bad { color: #fff; background: #e5484d; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <strong>DSM&nbsp;Explorer</strong>
+    <label>Codebase <select id="codebase"></select></label>
+    <label>Method <select id="method"></select></label>
+    <span id="stats"></span>
+    <button id="warnBtn" hidden></button>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--depends)"></i>depends on</span>
+      <span><i class="sw" style="background:var(--usedby)"></i>used by</span>
+      <span><i class="sw" style="background:var(--mutual)"></i>mutual</span>
+      <span><i class="sw box"></i>cycle</span>
+      <span><i class="sw grad"></i>stronger&nbsp;coupling</span>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <canvas id="ov"></canvas>
+    <div id="tip"></div>
+    <div id="panel"></div>
+    <div id="tablewrap"></div>
+  </div>
+</div>
+
+<script>
+const PAL = {
+  depends: "#2f6fed", usedby: "#15a06b", mutual: "#2b2f3a",
+  cycle: "#e5484d", diag: "#eef0f4", grid: "#e4e7ec", label: "#475569",
+};
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const ov = document.getElementById("ov"), octx = ov.getContext("2d");
+const tip = document.getElementById("tip");
+const RENDERERS = { matrix: renderMatrix, table: renderTable };  // dispatch on payload.view, not on method
+let dpr = 1, geom = null, lastLayout = null, currentView = "matrix";
+
+const qs = () => new URLSearchParams(location.search);
+function setParam(k, v) { const p = qs(); p.set(k, v); history.replaceState(null, "", "?" + p); }
+
+async function init() {
+  const [cb, mt] = await Promise.all([
+    fetch("/list").then(r => r.json()),
+    fetch("/methods").then(r => r.json()),
+  ]);
+  const cbSel = document.getElementById("codebase"), mSel = document.getElementById("method");
+  cbSel.innerHTML = cb.codebases.map(c => `<option>${c}</option>`).join("");
+  mSel.innerHTML = mt.methods.map(m => `<option value="${m.id}">${m.label}</option>`).join("");
+
+  const p = qs();
+  if (cb.codebases.includes(p.get("codebase"))) cbSel.value = p.get("codebase");
+  if (p.get("method")) mSel.value = p.get("method");
+  cbSel.onchange = () => { setParam("codebase", cbSel.value); load(); };
+  mSel.onchange = () => { setParam("method", mSel.value); load(); };
+
+  if (!cb.codebases.length) { document.getElementById("stats").textContent = "no codebases found"; return; }
+  setParam("codebase", cbSel.value); setParam("method", mSel.value);
+  load();
+}
+
+async function load() {
+  const folder = document.getElementById("codebase").value;
+  const method = document.getElementById("method").value;
+  if (!folder) return;
+  const res = await fetch(`/analyze?folder=${encodeURIComponent(folder)}&method=${encodeURIComponent(method)}`);
+  if (!res.ok) { document.getElementById("stats").textContent = "error"; return; }
+  const data = await res.json();
+  document.getElementById("stats").textContent =
+    `${data.meta.nodes} nodes · ${data.meta.edges} edges · ${data.meta.cycles} cycle(s)`;
+  (RENDERERS[data.view] || (() => clear()))(data);
+}
+
+function renderMatrix(data) {
+  setMode("matrix");
+  lastLayout = data.layout;
+  drawMatrix(data.layout);
+  buildWarnings(data.warnings || []);
+}
+
+function setMode(view) {
+  currentView = view;
+  const matrix = view === "matrix";
+  cv.style.display = ov.style.display = matrix ? "block" : "none";
+  document.getElementById("tablewrap").style.display = matrix ? "none" : "block";
+  document.querySelector(".legend").style.display = matrix ? "flex" : "none";
+  if (!matrix) {
+    document.getElementById("warnBtn").hidden = true;
+    document.getElementById("panel").classList.remove("open");
+  }
+}
+
+const THRESHOLDS = {
+  mi: v => v >= 85 ? "ok" : v >= 65 ? "warn" : "bad",
+  cc: v => v <= 10 ? "ok" : v <= 20 ? "warn" : "bad",
+  effort: v => v < 5000 ? "" : v < 20000 ? "warn" : "bad",
+  bugs: v => v < 0.05 ? "" : v < 0.5 ? "warn" : "bad",
+  dup: v => v > 0.7 ? "bad" : v > 0.3 ? "warn" : "",
+  instability: v => v > 0.8 ? "warn" : "",
+};
+
+function cellClass(key, v) {
+  const f = THRESHOLDS[key];
+  if (!f || typeof v !== "number") return "";
+  const r = f(v);
+  return r ? "c-" + r : "";
+}
+
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+let tipStore = [];
+
+function tipBody(tip) {           // structured {desc, formula, where[], note} -> HTML
+  if (!tip) return "";
+  if (typeof tip === "string") return `<div class="t-desc">${esc(tip)}</div>`;
+  let h = "";
+  if (tip.desc) h += `<div class="t-desc">${esc(tip.desc)}</div>`;
+  if (tip.formula) h += `<div class="t-formula">${esc(tip.formula)}</div>`;
+  if (tip.where && tip.where.length)
+    h += `<div class="t-where"><span class="t-lbl">where</span>${tip.where.map(w => `<div>${esc(w)}</div>`).join("")}</div>`;
+  if (tip.note) h += `<div class="t-note">${esc(tip.note)}</div>`;
+  return h;
+}
+
+function tipAttr(tip) {           // store rendered tip, return the lookup attribute for the element
+  tipStore.push(tipBody(tip));
+  return `data-tip-idx="${tipStore.length - 1}"`;
+}
+
+function formulaRef(data) {       // a "legend" of every formula, above the tables
+  const seen = new Set(), items = [];
+  const add = (label, tip) => {
+    if (tip && tip.formula && !seen.has(tip.formula)) { seen.add(tip.formula); items.push({ label, tip }); }
+  };
+  (data.tables || []).forEach(t => t.columns.forEach(c => add(c.label, c.tip)));
+  (data.summary || []).forEach(s => add(s.label, s.tip));
+  if (!items.length) return "";
+  const cards = items.map(({ label, tip }) =>
+    `<div class="fcard"><div class="fname">${esc(label)}</div>${tipBody({ formula: tip.formula, where: tip.where })}</div>`
+  ).join("");
+  return `<details class="formulas"><summary>Formulas — click to expand (intermediary values are columns, so you can check the math)</summary><div class="fgrid">${cards}</div></details>`;
+}
+
+function tableHTML(t) {
+  const head = t.columns.map(c => `<th ${tipAttr(c.tip)}>${c.label}</th>`).join("");
+  const body = t.rows.map(r =>
+    "<tr>" + r.map((v, i) => `<td class="${cellClass(t.columns[i].key, v)}">${v}</td>`).join("") + "</tr>"
+  ).join("");
+  return `<h3>${t.title} <span class="muted">(${t.rows.length})</span></h3>` +
+    `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function renderTable(data) {
+  setMode("table");
+  tipStore = [];
+  const wrap = document.getElementById("tablewrap");
+  const chips = (data.summary || []).map(s => `<span class="chip" ${tipAttr(s.tip)}><b>${s.value}</b> ${s.label}</span>`).join("");
+  wrap.innerHTML = `<div class="chips">${chips}</div>` + formulaRef(data) + (data.tables || []).map(tableHTML).join("");
+  wrap.querySelectorAll("table").forEach(makeSortable);
+}
+
+function makeSortable(tbl) {
+  [...tbl.tHead.rows[0].cells].forEach((th, i) => {
+    let asc = true;
+    th.onclick = () => {
+      const rows = [...tbl.tBodies[0].rows];
+      rows.sort((a, b) => {
+        const x = a.cells[i].textContent, y = b.cells[i].textContent;
+        const nx = parseFloat(x), ny = parseFloat(y);
+        const cmp = (!isNaN(nx) && !isNaN(ny)) ? nx - ny : x.localeCompare(y);
+        return asc ? cmp : -cmp;
+      });
+      asc = !asc;
+      rows.forEach(r => tbl.tBodies[0].appendChild(r));
+    };
+  });
+}
+
+const SEV = { high: "#e5484d", medium: "#f5a623", info: "#2f6fed", good: "#15a06b" };
+
+function buildWarnings(warnings) {
+  const btn = document.getElementById("warnBtn"), panel = document.getElementById("panel");
+  const issues = warnings.filter(w => w.severity !== "good");
+  const maxSev = issues.some(w => w.severity === "high") ? "high"
+              : issues.some(w => w.severity === "medium") ? "medium" : "info";
+  btn.hidden = false;
+  btn.textContent = issues.length ? `⚠ ${issues.length} issue${issues.length > 1 ? "s" : ""}` : "✓ clean";
+  btn.style.borderColor = issues.length ? SEV[maxSev] : SEV.good;
+  panel.innerHTML = warnings.length
+    ? warnings.map((w, i) => `<div class="warn" data-i="${i}"><span class="dot sev-${w.severity}"></span><span>${w.message}</span></div>`).join("")
+    : `<div class="warn">No findings.</div>`;
+  panel.querySelectorAll(".warn[data-i]").forEach(el =>
+    el.onclick = () => highlightNodes(warnings[+el.dataset.i].nodes || []));
+  btn.onclick = () => panel.classList.toggle("open");
+}
+
+function highlightNodes(idxs) {
+  if (!geom || !idxs.length) return;
+  const { size, ox, oy, n, w, h } = geom;
+  octx.clearRect(0, 0, w, h);
+  octx.fillStyle = "rgba(245,166,35,0.20)";
+  for (const i of idxs) {
+    octx.fillRect(ox, oy + i * size, n * size, size);
+    octx.fillRect(ox + i * size, oy, size, n * size);
+  }
+  if (idxs.length > 1) {
+    const s = Math.min(...idxs), e = Math.max(...idxs);
+    octx.strokeStyle = "#f5a623"; octx.lineWidth = 2;
+    octx.strokeRect(ox + s * size + 1, oy + s * size + 1, (e - s + 1) * size - 2, (e - s + 1) * size - 2);
+  }
+}
+
+function sizeCanvases() {
+  const r = document.getElementById("stage").getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1;
+  for (const c of [cv, ov]) { c.width = r.width * dpr; c.height = r.height * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { w: r.width, h: r.height };
+}
+function clear() { const { w, h } = sizeCanvases(); ctx.clearRect(0, 0, w, h); octx.clearRect(0, 0, w, h); }
+
+function fitText(text, maxw) {                  // truncate with an ellipsis to fit maxw px
+  if (ctx.measureText(text).width <= maxw) return text;
+  let t = text;
+  while (t.length > 1 && ctx.measureText(t + "…").width > maxw) t = t.slice(0, -1);
+  return t + "…";
+}
+
+function drawMatrix(layout) {
+  const { w, h } = sizeCanvases();
+  ctx.clearRect(0, 0, w, h); octx.clearRect(0, 0, w, h);
+  const n = layout.nodes.length;
+  if (!n) return;
+  const labels = layout.nodes.map(nd => nd.label);
+
+  // Reserve margins for axis labels when the matrix is small enough to read them.
+  ctx.font = "11px system-ui, sans-serif";
+  let showLabels = n <= 60, leftM = 0, topM = 0;
+  if (showLabels) {
+    let maxw = 0;
+    for (const l of labels) maxw = Math.max(maxw, ctx.measureText(l).width);
+    leftM = Math.min(Math.ceil(maxw) + 10, 220);
+    topM = Math.min(Math.ceil(maxw * 0.72) + 10, 160);     // diagonal column labels
+  }
+
+  // scale-to-fit: the whole NxN matrix fits the remaining viewport, no scroll.
+  let size = Math.max(1, Math.floor(Math.min(w - leftM, h - topM) / n));
+  if (showLabels && size < 9) { showLabels = false; leftM = topM = 0; size = Math.max(1, Math.floor(Math.min(w, h) / n)); }
+  const grid = size * n;
+  const ox = leftM + Math.floor((w - leftM - grid) / 2);
+  const oy = topM + Math.floor((h - topM - grid) / 2);
+
+  const uses = new Map(); let maxW = 1;
+  for (const c of layout.cells) { uses.set(c.row + "," + c.col, c.weight); if (c.weight > maxW) maxW = c.weight; }
+
+  ctx.fillStyle = PAL.diag;
+  for (let i = 0; i < n; i++) ctx.fillRect(ox + i * size, oy + i * size, size, size);
+
+  for (const c of layout.cells) {
+    const mutual = uses.has(c.col + "," + c.row);
+    const a = 0.35 + 0.65 * (c.weight / maxW);            // brighter = stronger coupling
+    paint(ox + c.col * size, oy + c.row * size, size, mutual ? PAL.mutual : PAL.depends, a);  // r depends on c
+    if (!mutual) paint(ox + c.row * size, oy + c.col * size, size, PAL.usedby, a);            // mirror: used-by
+  }
+
+  ctx.strokeStyle = PAL.cycle; ctx.lineWidth = Math.max(1, size * 0.12);
+  for (const b of layout.blocks) {
+    const s = (b.end - b.start + 1) * size;
+    ctx.strokeRect(ox + b.start * size + .5, oy + b.start * size + .5, s - 1, s - 1);
+  }
+
+  if (size >= 10) {                                        // grid lines only when cells are large enough
+    ctx.strokeStyle = PAL.grid; ctx.lineWidth = 1;
+    for (let i = 0; i <= n; i++) {
+      line(ox + i * size + .5, oy, ox + i * size + .5, oy + grid);
+      line(ox, oy + i * size + .5, ox + grid, oy + i * size + .5);
+    }
+  }
+
+  if (showLabels) {                                        // file names on both axes
+    ctx.fillStyle = PAL.label; ctx.font = "11px system-ui, sans-serif";
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let i = 0; i < n; i++)                             // row labels, left of the grid
+      ctx.fillText(fitText(labels[i], leftM - 6), ox - 5, oy + i * size + size / 2);
+    ctx.textAlign = "left";
+    for (let j = 0; j < n; j++) {                           // column labels, diagonal above the grid
+      ctx.save();
+      ctx.translate(ox + j * size + size / 2, oy - 5);
+      ctx.rotate(-Math.PI / 4);
+      ctx.fillText(fitText(labels[j], Math.round(topM / 0.72)), 0, 0);
+      ctx.restore();
+    }
+    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  }
+
+  geom = { layout, n, size, ox, oy, uses, w, h };
+}
+
+function paint(x, y, s, color, alpha) { ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(x, y, s, s); ctx.globalAlpha = 1; }
+function line(x1, y1, x2, y2) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+
+cv.addEventListener("mousemove", (e) => {
+  if (!geom) return;
+  const rect = cv.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const { n, size, ox, oy, layout, uses, w, h } = geom;
+  const C = Math.floor((mx - ox) / size), R = Math.floor((my - oy) / size);
+  if (R < 0 || C < 0 || R >= n || C >= n) return hideHover();
+
+  octx.clearRect(0, 0, w, h);
+  octx.fillStyle = "rgba(0,0,0,0.06)";
+  octx.fillRect(ox, oy + R * size, n * size, size);
+  octx.fillRect(ox + C * size, oy, size, n * size);
+  octx.strokeStyle = "#1a1d24"; octx.lineWidth = 1;
+  octx.strokeRect(ox + C * size + .5, oy + R * size + .5, size - 1, size - 1);
+
+  const rN = layout.nodes[R].label, cN = layout.nodes[C].label;
+  const rc = uses.get(R + "," + C), cr = uses.get(C + "," + R);
+  let txt;
+  if (R === C) txt = rN;
+  else if (rc != null && cr != null) txt = `${rN} ↔ ${cN} · mutual`;
+  else if (rc != null) txt = `${rN} → ${cN} · ${rc}`;
+  else if (cr != null) txt = `${cN} → ${rN} · ${cr}`;
+  else return hideHover();
+  tip.textContent = txt; tip.style.display = "block";
+  tip.style.left = (mx + 14) + "px"; tip.style.top = (my + 14) + "px";
+});
+cv.addEventListener("mouseleave", hideHover);
+function hideHover() { tip.style.display = "none"; if (geom) octx.clearRect(0, 0, geom.w, geom.h); }
+
+const tableWrap = document.getElementById("tablewrap");
+tableWrap.addEventListener("mousemove", (e) => {
+  const el = e.target.closest("[data-tip-idx]");
+  if (!el) { tip.style.display = "none"; return; }
+  const sr = document.getElementById("stage").getBoundingClientRect();
+  tip.innerHTML = tipStore[+el.dataset.tipIdx] || "";
+  tip.style.display = "block";
+  tip.style.left = Math.min(e.clientX - sr.left + 14, sr.width - 372) + "px";
+  tip.style.top = (e.clientY - sr.top + 14) + "px";
+});
+tableWrap.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+
+window.addEventListener("resize", () => { if (currentView === "matrix" && lastLayout) drawMatrix(lastLayout); });
+init();
+</script>
+</body>
+</html>

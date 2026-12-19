@@ -1,0 +1,11 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+networkx>=3.2
+
+# Extra language parsers. Dependency extraction uses stdlib `ast` for Python;
+# the CHM complexity/duplication metrics use tree-sitter for all four languages.
+tree-sitter>=0.23
+tree-sitter-python>=0.23
+tree-sitter-javascript>=0.23
+tree-sitter-java>=0.23
+tree-sitter-cpp>=0.23
